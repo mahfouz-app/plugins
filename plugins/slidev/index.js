@@ -86,6 +86,49 @@ export async function slidesTemplate(host, note) {
   }
 }
 
+// ---- the editor font, for a deck with no font of its own --------------------
+
+const GENERIC_FONTS = { serif: "serif", sans: "sans-serif", monospace: "monospace" };
+// A family name the app may send (it validated it already; this is the
+// plugin's own check, since the name ends up in CSS): letters, marks,
+// digits, spaces and a few punctuation marks, 1–100 characters.
+const FONT_FAMILY = /^[\p{L}\p{M}\p{N} \-_.'&+()/:#@!,~^=%[\]]{1,100}$/u;
+
+/**
+ * The CSS rule that sets a deck's body font to the note's editor font
+ * (`ExportRequest.note.font`): `"<family>", <generic>`, or the generic
+ * stack alone. Null for no font, an unknown style or a family that fails
+ * the check (the deck then keeps the theme's font). No `@import`: a named
+ * family is one installed on this machine.
+ */
+export function editorFontRule(font) {
+  const generic = GENERIC_FONTS[font?.style];
+  if (!generic) return null;
+  const family = font.family;
+  if (family !== undefined && (typeof family !== "string" || !FONT_FAMILY.test(family) || !family.trim())) return null;
+  const stack = family ? `"${family.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}", ${generic}` : generic;
+  return `.slidev-page {\n  font-family: ${stack};\n}\n`;
+}
+
+/**
+ * `template` with the editor font's rule added to its stylesheet, when the
+ * template sets no font of its own (`fontFamilies`, which covers every
+ * scope and `/files/` fonts, is empty) and there's a font to apply. A deck
+ * with no template gets a template holding only the rule. A template from
+ * an app without stylesheets (it builds its CSS in the sidecar) is left
+ * alone: giving it a stylesheet would drop that CSS. The rule goes after any
+ * leading `@charset`/`@import`, which must stay first.
+ */
+export function withEditorFont(template, font) {
+  const rule = editorFontRule(font);
+  if (!rule) return template;
+  if (template && typeof template.stylesheet !== "string") return template;
+  if (Array.isArray(template?.fontFamilies) && template.fontFamilies.length) return template;
+  const css = template?.stylesheet ?? "";
+  const lead = /^(?:\s*@(?:charset|import)\b[^;]*;)*/i.exec(css)[0];
+  return { ...(template ?? {}), stylesheet: lead + (lead ? "\n" : "") + rule + css.slice(lead.length) };
+}
+
 // ---- what to render --------------------------------------------------------------
 
 /** A note's file and slides template, for an export. */
@@ -385,8 +428,11 @@ export function activate(host, engine = sidecarEngine(host)) {
     await engine.ready();
     progress("Exporting…");
     const { vaultPath, relPath, template } = await target(note)();
+    // PDF passes the note's editor font; it applies only when the template
+    // sets none. PowerPoint and Present pass none and are unchanged.
+    const { font, ...rest } = options;
     try {
-      return await engine.exportDeck(vaultPath, relPath, { ...options, template });
+      return await engine.exportDeck(vaultPath, relPath, { ...rest, template: withEditorFont(template, font) });
     } catch (err) {
       throw await withLog(err);
     }
