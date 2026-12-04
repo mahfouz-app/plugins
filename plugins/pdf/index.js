@@ -14,10 +14,13 @@ export async function activate(host) {
     id: "pdf",
     label: "PDF",
     async export({ note, content }, progress) {
+      // The note's editor font (an app without fonts sends none): Slidev
+      // uses it only when the slides template sets no font of its own.
+      const font = note.font;
       // A note's `orientation` attribute sets the page shape (the editor
       // toolbar's toggle and the Pages preview use the same one).
       const orientation = note.attributes.orientation === "portrait" ? "portrait" : "landscape";
-      const path = await slidev.exportPdf(note, { orientation, content }, progress);
+      const path = await slidev.exportPdf(note, { orientation, content, font }, progress);
       return { path, suggestedName: pdfFileName(note.title), filter: { name: "PDF", extensions: ["pdf"] } };
     },
   });

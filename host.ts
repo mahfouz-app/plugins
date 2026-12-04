@@ -65,7 +65,17 @@ export interface VaultCommand extends CommandBase {
 export type PluginCommand = NoteCommand | VaultCommand;
 
 export interface ExportRequest {
-  note: { vaultId: string; noteId: string; path: string; title: string; attributes: Record<string, string> };
+  note: {
+    vaultId: string;
+    noteId: string;
+    path: string;
+    title: string;
+    attributes: Record<string, string>;
+    /** The note's resolved editor font, sent by apps with font choice (always
+     * for plugin formats; `{ style: "serif" }` by default). `family` is set
+     * only when a named installed font is chosen; the app validated it. */
+    font?: { family?: string; style: "serif" | "sans" | "monospace" };
+  };
   /** The Markdown to render when the dialog's options changed it (children
    * appended, attachments stripped); undefined means "the note as saved". */
   content?: string;

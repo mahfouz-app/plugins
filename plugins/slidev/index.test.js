@@ -5,7 +5,7 @@
 // tab's and overlay's DOM are exercised in the app, not here.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activate, deckFileName, presentDeckTarget, sidecarEngine, startDeck, withPresentationType } from "./index.js";
+import { activate, deckFileName, editorFontRule, presentDeckTarget, sidecarEngine, startDeck, withEditorFont, withPresentationType } from "./index.js";
 
 function fakeEngine(over = {}) {
   const calls = [];
@@ -400,4 +400,87 @@ test("the deck start sequence hands the target's deck to the engine", async () =
   await flush();
   await flush();
   assert.deepEqual(seen, [["/v", "a.md", null, deck]]);
+});
+
+test("the editor font: a family in quotes before its generic, or the generic alone", () => {
+  assert.equal(editorFontRule({ style: "serif" }), ".slidev-page {\n  font-family: serif;\n}\n");
+  assert.equal(editorFontRule({ style: "sans" }), ".slidev-page {\n  font-family: sans-serif;\n}\n");
+  assert.equal(
+    editorFontRule({ family: "Source Code Pro", style: "monospace" }),
+    '.slidev-page {\n  font-family: "Source Code Pro", monospace;\n}\n'
+  );
+  assert.ok(editorFontRule({ family: "Noto Naskh Arabic (UI) & Co. #2", style: "serif" }).includes('"Noto Naskh Arabic (UI) & Co. #2", serif'));
+  assert.ok(editorFontRule({ family: "Literata", style: "serif" }).includes('"Literata", serif'));
+  assert.equal(editorFontRule(undefined), null);
+  assert.equal(editorFontRule({ style: "cursive" }), null);
+});
+
+test("the editor font refuses a family that could break out of its CSS string", () => {
+  for (const family of [
+    'Inter"; } body { background: url(https://evil.example/x) } .a { x: "',
+    "Inter\\",
+    "Inter;",
+    "Inter}",
+    "Inter{",
+    "Inter<style>",
+    "Inter\nX",
+    "a*/b",
+    "",
+    "   ",
+    "x".repeat(101),
+    42,
+  ]) {
+    assert.equal(editorFontRule({ family, style: "sans" }), null, JSON.stringify(family));
+  }
+});
+
+test("withEditorFont: no font (an older app) leaves the template as it is", () => {
+  const t = { stylesheet: ".a{}", fontFamilies: undefined };
+  assert.equal(withEditorFont(t, undefined), t);
+  assert.equal(withEditorFont(null, undefined), null);
+});
+
+test("withEditorFont: a deck with no template, or a template with no font, gets the rule first", () => {
+  assert.deepEqual(withEditorFont(null, { style: "sans" }), { stylesheet: ".slidev-page {\n  font-family: sans-serif;\n}\n" });
+  const t = { name: "Plain", stylesheet: ".slidev-page{color:red}" };
+  assert.deepEqual(withEditorFont(t, { family: "Inter", style: "sans" }), {
+    name: "Plain",
+    stylesheet: '.slidev-page {\n  font-family: "Inter", sans-serif;\n}\n.slidev-page{color:red}',
+  });
+  assert.equal(t.stylesheet, ".slidev-page{color:red}");
+  // Leading @imports (a vault's raw css) stay first.
+  assert.equal(
+    withEditorFont({ stylesheet: '@import url("a.css");\n.b{}', fontFamilies: [] }, { style: "serif" }).stylesheet,
+    '@import url("a.css");\n.slidev-page {\n  font-family: serif;\n}\n\n.b{}'
+  );
+});
+
+test("withEditorFont: a template with a font of its own, or one without a stylesheet, is unchanged", () => {
+  const branded = { stylesheet: "@import url(x);", fontFamilies: ["Lora"] };
+  assert.equal(withEditorFont(branded, { family: "Inter", style: "sans" }), branded);
+  const older = { name: "Brand", background: "#000" };
+  assert.equal(withEditorFont(older, { style: "sans" }), older);
+});
+
+test("exportPdf applies the editor font only when the template has none; PowerPoint never does", async () => {
+  const seen = [];
+  const engine = fakeEngine({
+    exportDeck: async (_v, _r, opts) => (seen.push(opts), `/tmp/out.${opts.format}`),
+  }).engine;
+  const plain = fakeHost(true, { resolveTemplate: async () => null });
+  activate(plain.host, engine);
+  await plain.reg.provided.exportPdf(note, { orientation: "landscape", font: { family: "Inter", style: "sans" } }, () => {});
+  assert.equal("font" in seen[0], false);
+  assert.equal(seen[0].template.stylesheet, '.slidev-page {\n  font-family: "Inter", sans-serif;\n}\n');
+  await plain.reg.formats[0].export({ note: { ...note, attributes: {}, font: { style: "sans" } } }, () => {});
+  assert.equal(seen[1].format, "pptx");
+  assert.equal(seen[1].template, null);
+  await plain.reg.provided.exportPdf(note, { orientation: "landscape" }, () => {});
+  assert.equal(seen[2].template, null);
+
+  const brand = { name: "Brand", stylesheet: "@import url(x);", fontFamilies: ["Lora"] };
+  const branded = fakeHost(true, { resolveTemplate: async () => brand });
+  activate(branded.host, engine);
+  await branded.reg.provided.exportPdf(note, { orientation: "landscape", font: { style: "monospace" } }, () => {});
+  assert.equal(seen[3].template, brand);
 });
