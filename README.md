@@ -15,8 +15,8 @@ as the `mahfouz` registry. Other registries use the same layout and can be added
 | `mahfouz/mermaid` | Renders ```` ```mermaid ```` blocks as diagrams (sized by a `%% size: fit` or `fit-height` line, or the editor's **Size** menu), edits one in a split editor tab, and draws them as images on published pages | The pinned `mermaid` npm package (only its self-contained ESM build, ~25 MB). No Node.js needed |
 | `mahfouz/drawio` | Renders ```` ```drawio ```` blocks, edits one in a draw.io tab, and draws them as images on published pages | The pinned jgraph/drawio v31.4.6 web app (~154 MB) |
 | `mahfouz/excalidraw` | Renders ```` ```excalidraw ```` blocks, edits one in an Excalidraw tab (**New drawing** on the toolbar adds one), and draws them as images on published pages | This repo's Excalidraw 0.18.1 bundle (Excalidraw, React 19 and its fonts, ~15 MB), built from `plugins/excalidraw/bundle/` (see below) |
-| `mahfouz/slidev` | **Present** a note as a [Slidev](https://sli.dev) deck, in a tab or full screen (`Mod+Alt+Enter`), followed by its child notes (unless it has `no_slides_children: true`), with each wikilink to a note in the deck jumping to that note's first slide, styled by the vault's slides template (`.config/slides.md`) when it has one, and export it as **PowerPoint** (editable `.pptx`, which Google Slides imports) | Node.js 24.21.0 (~50 MB), then Slidev, its default theme and playwright-chromium with `npm ci` from the committed lockfile. No Node.js needed. macOS, Linux and Windows (x64 and Apple Silicon/arm64) |
-| `mahfouz/pdf` | **PDF** in the Export dialog, rendered by Slidev | Nothing of its own; depends on `mahfouz/slidev` |
+| `mahfouz/slidev` | **Present** a note as a [Slidev](https://sli.dev) deck, in a tab or full screen (`Mod+Alt+Enter`), followed by its child notes (unless it has `no_slides_children: true`), with each wikilink to a note in the deck jumping to that note's first slide, styled by the note's theme or the vault's slides template (`.config/slides.md`), with its header and footer in up to three columns, the layouts `wide-left`, `wide-right` and `three-cols` beside Slidev's, and export it as **PowerPoint** (editable `.pptx`, which Google Slides imports) | Node.js 24.21.0 (~50 MB), then Slidev, its default theme and playwright-chromium with `npm ci` from the committed lockfile. No Node.js needed. macOS, Linux and Windows (x64 and Apple Silicon/arm64) |
+| `mahfouz/pdf` | **PDF** in the Export dialog, rendered by Slidev: slides, or paper (A4, US Letter and others) with margins and a gutter; it says which pages had text cut off | Nothing of its own; depends on `mahfouz/slidev` |
 | `mahfouz/lfs` | Puts a managed `git-lfs` on git's PATH, so a vault can store media as Git LFS pointers | git-lfs 3.8.0, macOS (Apple Silicon and Intel) |
 | `mahfouz/notion` | **Notion** in the Import dialog, written as it reads and resumable: pages, sub-pages, databases (with typed columns and sub-items), tasks, comments, mentions and files from a Notion workspace, through Notion's API with an internal integration token. Desktop only | Nothing; needs Mahfouz 0.27.0 |
 | `mahfouz/encryption` | Encrypts notes end to end with GPG, so only you and the people you choose can read them. Desktop only (macOS) | Its `git-crypt` sidecar binary (built in this repo, see below), macOS (Apple Silicon and Intel). Needs GPG and Mahfouz 0.21.0 (the first release that gives it the `note-decryptor` role, which `registry.json` grants it) |
@@ -467,7 +467,11 @@ note editor is open.
     note alone with `no_slides_children: true`), and each wikilink in them, keyed by its raw inner
     text as written (`target` or `target|alias`), resolved to `{ path, title }` or null. Paths are
     vault content: never put one into markup. `host.slides.resolveTemplate(note)` gives the
-    note's slides template.
+    note's slides template. For a PDF, pass the export request's `note` as it is: the theme,
+    header and footer and page the user picked ride on it, and come back as `paper` (px),
+    `headerBlocks` and `footerBlocks` (block Markdown, an entry a column; untrusted vault text).
+    An `ExportResult` may carry `cut: [{ page, what }]`, the pages where the `header`, the
+    `footer` or the `text` didn't fit, which the app names in its notice.
   - `host.registerPublishRenderer(languages, publishRender)` draws a fence language to an SVG
     when a note is published, so the page shows the diagram instead of its code.
     `publishRender(lang, source)` resolves to the SVG or null (publish the fence as code). It must

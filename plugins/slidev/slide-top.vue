@@ -9,8 +9,9 @@
   without a template: cheap, and the CSS contract stays uniform.
 -->
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { configs, useSlideContext } from '@slidev/client'
+import { fitPage, printing } from './fit.js'
 import { layerHtml } from './header-footer.js'
 import { deckDefaults, slideClass, slideLayout, stampPage } from './layout-stamp.js'
 
@@ -22,17 +23,37 @@ const cls = computed(() => slideClass($frontmatter?.class))
 // after Vue has patched it, so a re-render can't race the stamp.
 const stamp = () => stampPage(anchor.value?.closest('.slidev-page'), { layout: layout.value, cls: cls.value })
 onMounted(stamp)
+// Present: room for the header and footer, again whenever the slide shows
+// (a hidden one has no size) or something on it changes size, such as a
+// picture coming in. An export fits every page at once (global-top.vue).
+const fit = () => {
+  const page = anchor.value?.closest('.slidev-page')
+  if (page?.clientHeight) fitPage(page, configs.mahfouz?.margins)
+}
+let sizes = null
+onMounted(() => {
+  if (!configs.mahfouz || printing() || typeof ResizeObserver === 'undefined') return
+  const page = anchor.value?.closest('.slidev-page')
+  if (!page) return
+  sizes = new ResizeObserver(fit)
+  for (const el of [page, ...page.querySelectorAll('.mahfouz-logo, .mf-band > div')]) sizes.observe(el)
+})
+onBeforeUnmount(() => sizes?.disconnect())
 watch([layout, cls], stamp, { flush: 'post' })
 const t = computed(() => configs.mahfouz ?? null)
 const logo = computed(() => {
   if (!t.value) return null
   if ($page.value === 1 && t.value.coverLogo) return t.value.coverLogo
+  if ($page.value === 1 && t.value.noCoverLogo) return null
   return t.value.logo ?? null
 })
 const position = computed(() => t.value?.logoPosition ?? 'top-right')
 const total = computed(() => $nav.value?.total ?? 1)
-const header = computed(() => layerHtml(t.value, 'header', $page.value, total.value))
-const footer = computed(() => layerHtml(t.value, 'footer', $page.value, total.value))
+const layer = (name) => computed(() => layerHtml(t.value, name, $page.value, total.value))
+const header = layer('header')
+const footer = layer('footer')
+const headerBlocks = layer('headerBlocks')
+const footerBlocks = layer('footerBlocks')
 </script>
 
 <template>
@@ -40,6 +61,8 @@ const footer = computed(() => layerHtml(t.value, 'footer', $page.value, total.va
   <img v-if="logo" :src="logo" alt="" class="mahfouz-logo" :class="`mahfouz-logo--${position}`">
   <div v-if="header" class="mahfouz-header" v-html="header" />
   <div v-if="footer" class="mahfouz-footer" v-html="footer" />
+  <div v-if="headerBlocks" class="mahfouz-header mahfouz-blocks" v-html="headerBlocks" />
+  <div v-if="footerBlocks" class="mahfouz-footer mahfouz-blocks" v-html="footerBlocks" />
 </template>
 
 <style>
@@ -63,7 +86,6 @@ const footer = computed(() => layerHtml(t.value, 'footer', $page.value, total.va
   top: 14px;
   text-align: center;
   font-size: 12px;
-  opacity: 0.7;
   pointer-events: none;
 }
 .mahfouz-footer {
@@ -74,8 +96,39 @@ const footer = computed(() => layerHtml(t.value, 'footer', $page.value, total.va
   bottom: 14px;
   text-align: center;
   font-size: 12px;
-  opacity: 0.7;
   pointer-events: none;
 }
+/* Blocks: up to three columns, the first on the left, the last on the right.
+   Nothing in one reaches past it, whatever its Markdown. */
+.mahfouz-blocks {
+  left: 24px;
+  right: 24px;
+  box-sizing: border-box;
+  overflow: hidden;
+  contain: layout paint;
+  text-align: left;
+  line-height: 1.4;
+}
+.mf-band { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 16px; }
+.mf-band > div { min-width: 0; overflow-wrap: anywhere; }
+.mf-band > :last-child:not(:first-child) { text-align: right; }
+.mf-band-3 > :nth-child(2) { text-align: center; }
+.mf-band :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) { margin: 0 0 0.35em; line-height: 1.4; }
+.mf-band > div > :last-child { margin-bottom: 0; }
+.mf-band :is(h1, h2) { font-size: 1.4em; font-weight: 600; }
+.mf-band :is(h3, h4, h5, h6) { font-size: 1.1em; font-weight: 600; }
+.mf-band :is(ul, ol) { padding-left: 1.4em; text-align: left; }
+.mf-band ul { list-style: disc; }
+.mf-band ol { list-style: decimal; }
+.mf-band :is(th, td) { padding: 0 0.6em 0 0; }
+.mf-band pre { white-space: pre-wrap; }
+/* On paper the margins are the page's, so a layout keeps none of its own. */
+.slidev-page[data-paper] .slidev-layout { padding: 0; }
+.slidev-page[data-paper] .mf-image .mf-image-text { width: calc(50% - 12px); }
+.slidev-page[data-paper] .mf-image--left .mf-image-text { margin-left: calc(50% + 12px); }
+.slidev-page[data-paper] .mf-image img[data-mf-pane] { top: 0; width: calc(50% - 12px); height: auto; max-height: 100%; object-fit: contain !important; }
+.slidev-page[data-paper] .mf-image--left img[data-mf-pane] { left: 0; }
+.slidev-page[data-paper] .mf-image--right img[data-mf-pane] { left: calc(50% + 12px); }
 .mahfouz-header img, .mahfouz-footer img { display: inline-block; height: 1.2em; vertical-align: middle; }
+.mahfouz-blocks img { height: auto; max-width: 100%; max-height: 72px; }
 </style>

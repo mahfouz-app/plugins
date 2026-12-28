@@ -35,6 +35,19 @@ export function disableMonacoWrite(config) {
   delete plugin.configureServer;
 }
 
+const WHAT = "(?:header|footer|text)";
+const CUT_URL = new RegExp(`^/__mahfouz/cut\\?page=(\\d{1,5})&what=(${WHAT}(?:,${WHAT}){0,2})$`);
+/** The line a report prints, which the sidecar reads from an export's output. */
+export const CUT_LINE = new RegExp(`^\\[mahfouz-cut\\] (\\d{1,5}) (${WHAT}(?:,${WHAT}){0,2})$`);
+
+/** The line for a page's report of what was cut off on it, or null for any
+ * other request. A GET, since the server refuses writes; a note's own script
+ * can send one too, so it holds only a page number and three fixed words. */
+export function cutReport(url) {
+  const m = CUT_URL.exec(url ?? "");
+  return m && `[mahfouz-cut] ${m[1]} ${m[2]}`;
+}
+
 export function hardenPlugin() {
   return {
     name: "mahfouz:harden",
@@ -47,7 +60,13 @@ export function hardenPlugin() {
         route: "",
         handle(req, res, next) {
           const status = refusal(req);
-          if (status === null) return next();
+          if (status === null) {
+            const cut = cutReport(req.url);
+            if (!cut) return next();
+            console.log(cut);
+            res.statusCode = 204;
+            return res.end();
+          }
           res.statusCode = status;
           res.end();
         },

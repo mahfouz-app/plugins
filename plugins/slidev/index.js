@@ -36,8 +36,8 @@ export function sidecarEngine(host) {
     warm: () => call("warm"),
     start: (vaultPath, relPath, template = null, deck = null) =>
       call("start", { vaultPath, relPath, template, ...(deck ? { parts: deck.parts, links: deck.links } : {}) }),
-    exportDeck: (vaultPath, relPath, { orientation, content, format, template = null }) =>
-      call("export", { vaultPath, relPath, orientation, content, format, template }),
+    exportDeck: (vaultPath, relPath, { orientation, content, format, template = null, report }) =>
+      call("export", { vaultPath, relPath, orientation, content, format, template, ...(report ? { report } : {}) }),
     previewDeck: (vaultPath, markdown, template = null) => call("preview", { vaultPath, markdown, template }),
     stop: () => call("stop"),
     log: () => call("log"),
@@ -74,13 +74,16 @@ export function withPresentationType(attributes) {
  * The note's slides template (backgrounds, colors, font, logo, footer, CSS
  * from the vault's `.config/slides.md`), or null. The sidecar turns it into
  * the entry's headmatter; `global-top.vue` and `slide-top.vue` apply it. An
- * app without `host.slides`, or a failed lookup, just means no template.
+ * app without `host.slides`, or a failed lookup, just means no template;
+ * but a PDF whose page and theme the app picked (`note.export`) fails
+ * rather than come out as another one.
  */
 export async function slidesTemplate(host, note) {
   if (!host.slides?.resolveTemplate) return null;
   try {
     return (await host.slides.resolveTemplate(note)) ?? null;
   } catch (err) {
+    if (note.export) throw err;
     console.warn("resolving the slides template failed", err);
     return null;
   }
@@ -441,6 +444,10 @@ export function activate(host, engine = sidecarEngine(host)) {
   host.provide({
     /** Renders a note to a PDF in the temp dir; returns the file's path. */
     exportPdf: (note, options, progress) => exportDeck(note, { ...options, format: "pdf" }, progress),
+    /** The same, returning `{ path, cut }`: `cut` lists the pages (from 1) where
+     * something didn't fit, each `{ page, what }` with `what` any of
+     * "header", "footer" and "text". */
+    exportPdfWithReport: (note, options, progress) => exportDeck(note, { ...options, format: "pdf", report: true }, progress),
   });
 
   // Only here for PDF export, which runs its own one-shot render.
