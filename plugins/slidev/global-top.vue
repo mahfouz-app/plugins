@@ -20,16 +20,37 @@
 import { computed, onMounted, ref } from 'vue'
 import { configs } from '@slidev/client'
 import { waitForAssets } from './asset-wait.js'
+import { fitPage, printing, slidesReady } from './fit.js'
 
 const css = computed(() => configs.mahfouz?.css ?? '')
 const families = Array.isArray(configs.mahfouz?.fontFamilies) ? configs.mahfouz.fontFamilies : []
 const pending = ref(Boolean(configs.mahfouz))
 
+// An export: each page gets room for its header and footer, and what still
+// didn't fit is told to the server (harden.js), which prints it for the
+// sidecar. One GET a page, since the server refuses writes. This runs once
+// for every printed slide, so a page already done is passed over.
+async function fitPages() {
+  for (const page of document.querySelectorAll('.slidev-page')) {
+    if (page.dataset.mfFit !== undefined) continue
+    page.dataset.mfFit = ''
+    const cut = fitPage(page, configs.mahfouz?.margins)
+    if (cut.length) await fetch(`/__mahfouz/cut?page=${page.dataset.slidevNo}&what=${cut.join(',')}`)
+  }
+}
+
 onMounted(async () => {
   if (!pending.value) return
   try {
+    // Slides load one by one: measured too early, a page is empty.
+    if (printing()) await slidesReady(document)
     await waitForAssets({ fonts: document.fonts, families, images: document.images, text: document.body?.innerText || ' ' })
   } finally {
+    try {
+      if (printing()) await fitPages()
+    } catch (err) {
+      console.error('fitting the pages failed', err)
+    }
     pending.value = false
   }
 })

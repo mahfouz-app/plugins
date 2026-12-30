@@ -40,6 +40,19 @@ test("passes the note's editor font to Slidev, and none from an older app", asyn
   assert.equal(exports[1][1].font, undefined);
 });
 
+test("passes on the pages Slidev cut something off on, when it reports them", async () => {
+  const formats = [];
+  let cut = [{ page: 2, what: ["text"] }];
+  await activate({
+    use: async () => ({ exportPdf: () => assert.fail("has a report"), exportPdfWithReport: async () => ({ path: "/tmp/r.pdf", cut }) }),
+    registerExportFormat: (f) => formats.push(f),
+  });
+  const run = () => formats[0].export({ note: { title: "a", attributes: {} } }, () => {});
+  assert.deepEqual((await run()).cut, cut);
+  cut = [];
+  assert.equal("cut" in (await run()), false);
+});
+
 test("file names", () => {
   assert.equal(pdfFileName(""), "Untitled.pdf");
   assert.equal(pdfFileName('a<b>|c?"d'), "a-b--c--d.pdf");

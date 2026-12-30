@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MONACO_WRITE, disableMonacoWrite, hardenPlugin, refusal } from "./harden.js";
+import { MONACO_WRITE, cutReport, disableMonacoWrite, hardenPlugin, refusal } from "./harden.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,6 +17,13 @@ test("the dev server refuses writes and open-in-editor, and serves reads", () =>
   assert.equal(refusal({ method: "GET", url: "/" }), null);
   assert.equal(refusal({ method: "HEAD", url: "/@vite/client" }), null);
   assert.equal(refusal({ method: "GET", url: "/__slidev/slides/1.json" }), null);
+});
+
+test("a page's cut report is a number and three fixed words, nothing else", () => {
+  assert.equal(cutReport("/__mahfouz/cut?page=12&what=header,text"), "[mahfouz-cut] 12 header,text");
+  for (const url of ["/", undefined, "/__mahfouz/cut?page=1&what=x", "/__mahfouz/cut?page=1&what=text%0a[x]", "/__mahfouz/cut?page=123456&what=text", "/__mahfouz/cut?page=1&what=text&x=1", "/__mahfouz/cut?page=1&what=text,text,text,text"]) {
+    assert.equal(cutReport(url), null, url);
+  }
 });
 
 test("monaco-write loses its server hook; other plugins keep theirs", () => {

@@ -20,8 +20,13 @@ export async function activate(host) {
       // A note's `orientation` attribute sets the page shape (the editor
       // toolbar's toggle and the Pages preview use the same one).
       const orientation = note.attributes.orientation === "portrait" ? "portrait" : "landscape";
-      const path = await slidev.exportPdf(note, { orientation, content, font }, progress);
-      return { path, suggestedName: pdfFileName(note.title), filter: { name: "PDF", extensions: ["pdf"] } };
+      // The app reads the page and theme back from the note it handed over
+      // (host.slides.resolveTemplate). An older Slidev plugin has no report.
+      const options = { orientation, content, font };
+      const { path, cut } = slidev.exportPdfWithReport
+        ? await slidev.exportPdfWithReport(note, options, progress)
+        : { path: await slidev.exportPdf(note, options, progress) };
+      return { path, ...(cut?.length ? { cut } : {}), suggestedName: pdfFileName(note.title), filter: { name: "PDF", extensions: ["pdf"] } };
     },
   });
 }

@@ -175,7 +175,10 @@ function fakeFonts() {
 test("global-top holds the export with a loading marker until the template's fonts are in", withVue, async () => {
   const GlobalTop = await load("./global-top.vue");
   const fonts = fakeFonts();
-  globalThis.document = { fonts, images: [], body: { innerText: "Hello" } };
+  // An export's print view: its slides come in after the marker is looked at.
+  let slides = [{ querySelector: () => null }];
+  globalThis.document = { fonts, images: [], body: { innerText: "Hello" }, querySelector: () => null, querySelectorAll: () => slides };
+  globalThis.location = { href: "http://localhost/print?print=true" };
   try {
     stub({ configs: { mahfouz: { css: ".slidev-page { color: red }", fontFamilies: ["Inter"] } } });
     const { page, unmount } = mountInPage(GlobalTop);
@@ -185,11 +188,15 @@ test("global-top holds the export with a loading marker until the template's fon
     await delay(120);
     assert.ok(page.find("slidev-slide-loading"), "still waiting while the family isn't declared");
     fonts.add("Inter");
+    await delay(120);
+    assert.ok(page.find("slidev-slide-loading"), "still waiting while a slide hasn't rendered");
+    slides = [];
     for (let i = 0; i < 40 && page.find("slidev-slide-loading"); i++) await delay(25);
-    assert.equal(page.find("slidev-slide-loading"), null, "the marker is gone once the fonts load");
+    assert.equal(page.find("slidev-slide-loading"), null, "the marker is gone once the slides and fonts are in");
     unmount();
   } finally {
     delete globalThis.document;
+    delete globalThis.location;
   }
 });
 
@@ -205,4 +212,19 @@ test("global-top renders no marker and no style without a template", withVue, as
   } finally {
     delete globalThis.document;
   }
+});
+
+test("slide 1 has its own logo, else the deck's, or none when the template says so", withVue, async () => {
+  const SlideTop = await load("./slide-top.vue");
+  const logo = (mahfouz, page) => {
+    stub({ page, configs: { mahfouz } });
+    const m = mountInPage(SlideTop);
+    const src = m.page.children.find((c) => c.tag === "img")?.attrs.src ?? null;
+    m.unmount();
+    return src;
+  };
+  assert.equal(logo({ logo: "/files/a.svg" }, 1), "/files/a.svg");
+  assert.equal(logo({ logo: "/files/a.svg", noCoverLogo: true }, 1), null);
+  assert.equal(logo({ logo: "/files/a.svg", noCoverLogo: true }, 2), "/files/a.svg");
+  assert.equal(logo({ logo: "/files/a.svg", coverLogo: "/files/b.svg", noCoverLogo: true }, 1), "/files/b.svg");
 });

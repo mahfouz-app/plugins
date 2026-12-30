@@ -86,6 +86,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { PRESENT_ENTRY, deckRev, writeDeckLinks } from "./deck-links.js";
+import { CUT_LINE } from "./harden.js";
 import { escapeHtml } from "./header-footer.js";
 import { VAULT_KEY } from "./vault-files.js";
 
@@ -184,10 +185,24 @@ export function yamlJson(value) {
 }
 
 const COLOR_SCHEMAS = ["light", "dark"];
+const PAPER_MIN = 100;
+const PAPER_MAX = 10000;
+
+/** `t.paper` as whole px, or null for a slide's own shape or a page that
+ * can't be: its numbers go into the headmatter. */
+export function paperOf(t) {
+  const { width, height, margins } = t?.paper ?? {};
+  const size = (n) => Number.isFinite(n) && n >= PAPER_MIN && n <= PAPER_MAX;
+  if (!size(width) || !size(height)) return null;
+  const margin = (side, most) => (Number.isFinite(margins?.[side]) ? Math.round(Math.min(Math.max(margins[side], 0), most)) : 0);
+  const [w, h] = [Math.round(width), Math.round(height)];
+  return { width: w, height: h, margins: { top: margin("top", h * 0.45), right: margin("right", w * 0.45), bottom: margin("bottom", h * 0.45), left: margin("left", w * 0.45) } };
+}
 
 /** Headmatter lines for a template, or "" for none. `header`/`footer` are
  * inline Markdown rendered with `renderInline` (markdown-it in the sidecar;
- * plain escaping by default).
+ * plain escaping by default). `headerBlocks`/`footerBlocks`, a newer app's,
+ * are block Markdown by column, rendered with `renderInline.blocks`, and win.
  *
  * An app with v2 templates sends `stylesheet`, the whole look as CSS, fonts
  * included (`@import`/`@font-face`), so it's used byte for byte and Slidev's
@@ -199,6 +214,7 @@ const COLOR_SCHEMAS = ["light", "dark"];
 export function templateHeadmatter(t, renderInline = escapeHtml) {
   if (!t) return "";
   const v2 = typeof t.stylesheet === "string";
+  const blocks = renderInline.blocks ?? plainBand;
   const fontFamilies = Array.isArray(t.fontFamilies) ? t.fontFamilies.filter((f) => typeof f === "string") : [];
   const data = Object.fromEntries(
     Object.entries({
@@ -207,9 +223,13 @@ export function templateHeadmatter(t, renderInline = escapeHtml) {
       logo: t.logo,
       coverLogo: t.cover?.logo,
       logoPosition: t.logoPosition,
-      header: t.header && renderInline(t.header),
-      footer: t.footer && renderInline(t.footer),
+      noCoverLogo: t.cover?.noLogo === true,
+      header: !t.headerBlocks && t.header && renderInline(t.header),
+      footer: !t.footerBlocks && t.footer && renderInline(t.footer),
+      headerBlocks: t.headerBlocks && blocks(t.headerBlocks),
+      footerBlocks: t.footerBlocks && blocks(t.footerBlocks),
       titleSlide: t.titleSlide,
+      margins: paperOf(t)?.margins,
     }).filter(([, v]) => v)
   );
   let out = `mahfouz: ${yamlJson(data)}\n`;
@@ -229,6 +249,15 @@ const INLINE_TAGS = {
   code: [],
   br: [],
 };
+/** What the block renderer adds: paragraphs, lists, headings, tables, code. */
+const BLOCK_TAGS = {
+  ...INLINE_TAGS,
+  p: [], ul: [], ol: ["start"], li: [], hr: [], blockquote: [], pre: [], h1: [], h2: [], h3: [], h4: [], h5: [], h6: [],
+  table: [], thead: [], tbody: [], tr: [], th: ["style"], td: ["style"],
+  code: ["class"],
+};
+/** The few attributes whose value matters as much as their name. */
+const ATTR_VALUES = { style: /^text-align:(?:left|right|center)$/, class: /^language-[\w+#.-]+$/, start: /^\d{1,9}$/ };
 const ENTITY = /&(?!(?:amp|lt|gt|quot);)/;
 const SAFE_URL = /^(?![a-z][a-z0-9+.-]*:)|^(?:https?|mailto):|^data:image\/(?:gif|png|jpeg|webp);/i;
 
@@ -237,10 +266,14 @@ const SAFE_URL = /^(?![a-z][a-z0-9+.-]*:)|^(?:https?|mailto):|^data:image\/(?:gi
  * `source` escaped as plain text. A check, not a rewrite: anything
  * unexpected means the renderer isn't configured the way this relies on. */
 export function safeInlineHtml(html, source) {
+  return checkedHtml(html, source, INLINE_TAGS);
+}
+
+function checkedHtml(html, source, tags) {
   const plain = escapeHtml(source);
   if (html.includes("<!--")) return plain;
   for (const [, close, name, attrs] of html.matchAll(/<(\/?)([^\s>\/]*)([^>]*)>/g)) {
-    const allowed = INLINE_TAGS[name.toLowerCase()];
+    const allowed = Object.hasOwn(tags, name.toLowerCase()) ? tags[name.toLowerCase()] : null;
     if (!allowed || name !== name.toLowerCase()) return plain;
     if (close) {
       if (attrs !== "") return plain;
@@ -248,13 +281,14 @@ export function safeInlineHtml(html, source) {
     }
     const rest = attrs.replace(/ ([a-z]+)="([^"<>]*)"/g, (_, key, value) => {
       if (!allowed.includes(key) || ENTITY.test(value)) return "\0";
+      if (ATTR_VALUES[key] && !ATTR_VALUES[key].test(value)) return "\0";
       if ((key === "href" || key === "src") && !SAFE_URL.test(value.replace(/&amp;/g, "&").trim())) return "\0";
       return "";
     });
     if (rest !== "") return plain;
   }
   // A stray `<` or `>` outside a tag would be a tag the regex above didn't see.
-  if (/[<>]/.test(html.replace(/<\/?[a-z]+(?: [a-z]+="[^"<>]*")*>/g, ""))) return plain;
+  if (/[<>]/.test(html.replace(/<\/?[a-z]+[1-6]?(?: [a-z]+="[^"<>]*")*>/g, ""))) return plain;
   return html;
 }
 
@@ -270,23 +304,66 @@ export function inlineRenderer(MarkdownIt) {
   return (s) => safeInlineHtml(md.renderInline(s), s);
 }
 
+/** A picture a header or footer may show: the vault's `files/`, or its bytes. Nothing is fetched from the web. */
+function bandImage(src) {
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/i.test(src)) return true;
+  if (!src.startsWith("/files/")) return false;
+  try {
+    return !/\\|(?:^|\/)\.{1,2}(?:\/|$)/.test(decodeURIComponent(src));
+  } catch {
+    return false;
+  }
+}
+
+const COLUMNS_MAX = 3;
+
+/** Block Markdown → HTML for `headerBlocks`/`footerBlocks`: an entry a
+ * column, one to three, drawn side by side. The same trust as
+ * inlineRenderer (raw HTML off, the output checked), with paragraphs, lists,
+ * headings, tables and code too. A link goes to the web or to an address,
+ * and a picture comes from `/files/` or is its own bytes; any other is its
+ * text. */
+export function blockRenderer(MarkdownIt) {
+  const md = new MarkdownIt({ html: false });
+  const web = (url) => /^(?:https?:|mailto:)/i.test(url);
+  md.validateLink = (url) => web(url) || bandImage(url);
+  md.renderer.rules.link_open = (tokens, i, options, _env, self) => {
+    if (web(tokens[i].attrGet("href") ?? "")) return self.renderToken(tokens, i, options);
+    tokens.find((t, at) => at > i && t.type === "link_close" && t.level === tokens[i].level).hidden = true;
+    return "";
+  };
+  const image = md.renderer.rules.image;
+  md.renderer.rules.image = (tokens, i, options, env, self) =>
+    bandImage(tokens[i].attrGet("src") ?? "") ? image(tokens, i, options, env, self) : escapeHtml(self.renderInlineAsText(tokens[i].children ?? [], options, env));
+  return (columns) => bandHtml(columns, (text) => checkedHtml(md.render(text).trim(), text, BLOCK_TAGS));
+}
+
+/** The columns' wrapper, each filled by `render`; "" when there's nothing in any. */
+function bandHtml(columns, render) {
+  const texts = (Array.isArray(columns) ? columns : []).slice(0, COLUMNS_MAX).map((c) => (typeof c === "string" ? c : ""));
+  if (texts.every((t) => t.trim() === "")) return "";
+  return `<div class="mf-band mf-band-${texts.length}">${texts.map((t) => `<div>${render(t)}</div>`).join("")}</div>`;
+}
+
 /** The header/footer renderer, loaded lazily: the sidecar also runs before
  * the npm install that provides markdown-it. If markdown-it can't be loaded
  * (e.g. the install hasn't completed yet), falls back to escaped plain text
  * so Present/export still work, just without Markdown formatting in the
  * header/footer. */
+const plainBand = (columns) => bandHtml(columns, (text) => `<p>${escapeHtml(text)}</p>`);
+const PLAIN = Object.assign((s) => escapeHtml(s), { blocks: plainBand });
 let markdown = null;
 let markdownUnavailable = false;
 async function markdownInline() {
-  if (markdownUnavailable) return escapeHtml;
+  if (markdownUnavailable) return PLAIN;
   if (!markdown) {
     try {
       const { default: MarkdownIt } = await import("markdown-it");
-      markdown = inlineRenderer(MarkdownIt);
+      markdown = Object.assign(inlineRenderer(MarkdownIt), { blocks: blockRenderer(MarkdownIt) });
     } catch (err) {
       markdownUnavailable = true;
       console.error("markdown-it unavailable; header/footer text will be escaped, not rendered as Markdown:", err);
-      return escapeHtml;
+      return PLAIN;
     }
   }
   return markdown;
@@ -317,9 +394,12 @@ export function stubContent(src, template = null, renderInline = escapeHtml, vau
 
 /** Headmatter for the one-shot export entry. The deck's `aspectRatio`
  * (default 16/9) sets the PDF's page shape, and `slidev export` has no
- * orientation flag of its own, so portrait means a taller ratio. */
+ * orientation flag of its own, so portrait means a taller ratio. A
+ * template's `paper` is the page itself: its size as the canvas, whose
+ * margins fit.js keeps. */
 export function exportEntryContent(src, portrait, template = null, renderInline = escapeHtml, vaultId = null) {
-  return `---\nsrc: ${quote(src)}\n${vaultLine(vaultId)}${portrait ? 'aspectRatio: "3/4"\n' : ""}${templateHeadmatter(template, renderInline)}---\n`;
+  const paper = paperOf(template);
+  return `---\nsrc: ${quote(src)}\n${vaultLine(vaultId)}${paper ? `canvasWidth: ${paper.width}\naspectRatio: "${paper.width}/${paper.height}"\n` : portrait ? 'aspectRatio: "3/4"\n' : ""}${templateHeadmatter(template, renderInline)}---\n`;
 }
 
 /** The template preview's entry: the sample deck (`preview-src.md`, the
@@ -693,13 +773,14 @@ export const methods = {
    * one-shot process. `content`, when
    * given, is rendered instead of the note file (the Export dialog's
    * children/attachment options). `template` is the note's slides
-   * template, or null.
+   * template, or null. With `report` it returns `{ path, cut }`, the
+   * pages where text, the header or the footer didn't fit.
    */
-  async export({ vaultPath, relPath, orientation, content, template, format = "pdf" }) {
+  async export({ vaultPath, relPath, orientation, content, template, format = "pdf", report = false }) {
     const slidevFormat = slidevExportFormat(format);
     assertInstalled();
     checkNote(vaultPath, relPath, "exported");
-    return withLinkedVault(vaultPath, (id) => runExport(id, relPath, orientation, content, template, format, slidevFormat));
+    return withLinkedVault(vaultPath, (id) => runExport(id, relPath, orientation, content, template, format, slidevFormat, report === true));
   },
 
   /**
@@ -836,8 +917,33 @@ export async function runSlidevExport(entry, args, log) {
   }
 }
 
+const CUT_PAGES_MAX = 2000;
+
+/** Reads the pages fit.js found something cut off on from the export's
+ * output, where harden.js prints them, a line each. Not from the log, which
+ * keeps only its first part. */
+export function cutReader() {
+  const found = new Map();
+  let rest = "";
+  return {
+    add(chunk) {
+      const lines = (rest + chunk).split("\n");
+      // A line this long isn't ours, whatever it ends with.
+      rest = lines.pop().slice(-1000);
+      for (const line of lines) {
+        const m = CUT_LINE.exec(line.trimEnd());
+        if (!m || (found.size >= CUT_PAGES_MAX && !found.has(Number(m[1])))) continue;
+        const what = found.get(Number(m[1])) ?? new Set();
+        for (const w of m[2].split(",")) what.add(w);
+        found.set(Number(m[1]), what);
+      }
+    },
+    pages: () => [...found].sort(([a], [b]) => a - b).map(([page, what]) => ({ page, what: [...what] })),
+  };
+}
+
 /** `export`'s work, once its vault is linked and marked in use. */
-async function runExport(id, relPath, orientation, content, template, format, slidevFormat) {
+async function runExport(id, relPath, orientation, content, template, format, slidevFormat, report) {
   const run = randomUUID();
   const entry = path.join(WORKSPACE, `export-${run}.md`);
   const contentSrc = path.join(WORKSPACE, `export-src-${run}.md`);
@@ -849,12 +955,23 @@ async function runExport(id, relPath, orientation, content, template, format, sl
     }
     fs.writeFileSync(
       entry,
-      exportEntryContent(src, orientation === "portrait", template ?? null, template ? await markdownInline() : undefined, id)
+      // A report needs the layer components, which draw nothing without a template.
+      exportEntryContent(src, orientation === "portrait", template ?? (report ? { stylesheet: "" } : null), template ? await markdownInline() : undefined, id)
     );
     const output = path.join(os.tmpdir(), `mahfouz-export-${run}.${format}`);
-    await runSlidevExport(entry, ["--output", output, "--format", slidevFormat], tail());
+    const log = tail();
+    const cuts = cutReader();
+    await runSlidevExport(entry, ["--output", output, "--format", slidevFormat], {
+      add(chunk) {
+        log.add(chunk);
+        cuts.add(chunk);
+      },
+      get text() {
+        return log.text;
+      },
+    });
     if (!fs.existsSync(output)) throw new Error("slidev export exited successfully but produced no file");
-    return output;
+    return report ? { path: output, cut: cuts.pages() } : output;
   } finally {
     for (const file of [entry, contentSrc]) {
       try {

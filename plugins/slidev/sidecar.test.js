@@ -9,8 +9,10 @@ import { test } from "node:test";
 import { layerHtml } from "./header-footer.js";
 import { deckLinksFor, deckRev, DECK_LINKS_FILE } from "./deck-links.js";
 import {
+  blockRenderer,
   checkNote,
   cleanDeckLinks,
+  cutReader,
   deckUrl,
   entryModuleSrc,
   ensureLink,
@@ -21,6 +23,7 @@ import {
   methods,
   pruneVaultLinks,
   nodeVersionOk,
+  paperOf,
   safeInlineHtml,
   safeJoin,
   stubContent,
@@ -362,6 +365,65 @@ test("inline Markdown still renders in a header and footer", withMarkdownIt, () 
   assert.equal(render("[mail](mailto:a@acme.example)"), '<a href="mailto:a@acme.example">mail</a>');
   assert.equal(render("Tom & Jerry <3"), "Tom &amp; Jerry &lt;3");
   assert.equal(layerHtml({ footer: render("**{page}** of {total}") }, "footer", 2, 9), "<strong>2</strong> of 9");
+});
+
+const band = (...columns) => /^<div class="mf-band mf-band-\d"><div>([^]*)<\/div><\/div>$/.exec(blockRenderer(MarkdownIt)(columns))[1].split("</div><div>");
+
+test("a header in blocks keeps its Markdown, an entry a column", withMarkdownIt, () => {
+  assert.deepEqual(band("**Acme**\n\n12 Main St", "", "p. {page}"), ["<p><strong>Acme</strong></p>\n<p>12 Main St</p>", "", "<p>p. {page}</p>"]);
+  assert.deepEqual(band("# T\n\n- a\n- b\n\n3. c"), ['<h1>T</h1>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<ol start="3">\n<li>c</li>\n</ol>']);
+  assert.match(band("| a | b |\n|:-:|--|\n| 1 | 2 |")[0], /<th style="text-align:center">a<\/th>/);
+  assert.equal(band("```js\nx < 1\n```")[0], '<pre><code class="language-js">x &lt; 1\n</code></pre>');
+  assert.equal(blockRenderer(MarkdownIt)(["", " "]), "");
+  assert.equal(blockRenderer(MarkdownIt)("x"), "");
+  assert.equal(band("a", "b", "c", "d").length, 3);
+});
+
+test("a header in blocks shows only the vault's files and their bytes, and links only out", withMarkdownIt, () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  assert.equal(band("![a](/files/a%20b.png)")[0], '<p><img src="/files/a%20b.png" alt="a"></p>');
+  assert.equal(band(`![a](${png})`)[0], `<p><img src="${png}" alt="a"></p>`);
+  assert.equal(band("![web *x*](https://x.test/a.png)")[0], "<p>web x</p>");
+  for (const src of ["/files/../note.md", "/files/%2e%2e/note.md", "/files/a%5C..%5Cb", "/etc/passwd", "a.png", "//x.test/a.png", "data:image/svg+xml;base64,AAAA", "javascript:alert(1)"]) {
+    assert.doesNotMatch(band(`![a](${src})`)[0], /<img/, src);
+  }
+  assert.equal(band("[s](https://x.test)")[0], '<p><a href="https://x.test">s</a></p>');
+  for (const href of ["javascript:alert(1)", "/files/a.pdf", "file:///etc/passwd", "data:text/html,x"]) assert.doesNotMatch(band(`[a](${href})`)[0], /<a/, href);
+});
+
+test("a hostile header in blocks is inert, and never leaves its column", withMarkdownIt, () => {
+  for (const text of [...HOSTILE, "</div></div><style>*{display:none}</style>", '```"onload=alert(1)\nx\n```', "<b style=position:fixed>x</b>", "- </li></ul></div>\n- b"]) {
+    const html = blockRenderer(MarkdownIt)([text, "b"]);
+    assert.equal([...html.matchAll(/<[^>]*>/g)].some(([t]) => /\son\w+=|javascript:|^<svg|position/i.test(t)), false, `${text} → ${html}`);
+    assert.equal(html.match(/<\/?div/g).length, 6, html);
+    assert.doesNotMatch(html, /<(?:style|script|b)\b/);
+  }
+});
+
+test("blocks win over the one line, and markdown-it missing leaves them as text", withMarkdownIt, () => {
+  const data = (t, render) => JSON.parse(/^mahfouz: (.*)$/m.exec(templateHeadmatter(t, render))[1]);
+  const t = { stylesheet: "", header: "**x**", headerBlocks: ["**x**"], footer: "**y**", cover: { noLogo: true } };
+  const all = data(t, Object.assign(inlineRenderer(MarkdownIt), { blocks: blockRenderer(MarkdownIt) }));
+  assert.deepEqual(all, { noCoverLogo: true, footer: "<strong>y</strong>", headerBlocks: '<div class="mf-band mf-band-1"><div><p><strong>x</strong></p></div></div>' });
+  assert.equal(data({ stylesheet: "", headerBlocks: ["<b>x"] }).headerBlocks, '<div class="mf-band mf-band-1"><div><p>&lt;b&gt;x</p></div></div>');
+});
+
+test("a page's size is the canvas, with numbers alone in the headmatter", () => {
+  const paper = { width: 793.7, height: 1122.5, margins: { top: 94, right: 94, bottom: 94, left: 132 } };
+  const entry = exportEntryContent("./a.md", true, { stylesheet: "", paper });
+  assert.match(entry, /\ncanvasWidth: 794\naspectRatio: "794\/1123"\n/);
+  assert.doesNotMatch(entry, /3\/4/);
+  assert.deepEqual(JSON.parse(/^mahfouz: (.*)$/m.exec(entry)[1]).margins, paper.margins);
+  assert.equal(paperOf(null), null);
+  for (const width of ['1"\nevil: 1', NaN, 0, 1e9, undefined]) assert.equal(paperOf({ paper: { ...paper, width } }), null);
+  assert.deepEqual(paperOf({ paper: { width: 200, height: 200, margins: { top: -5, left: 9999, right: "1" } } }).margins, { top: 0, right: 0, bottom: 0, left: 90 });
+});
+
+test("cut pages are read from the output however it's split, past what the log keeps", () => {
+  const r = cutReader();
+  r.add("x".repeat(100_000) + "\n[mahfouz-cut] 5 te");
+  r.add("xt\r\n[mahfouz-cut] 2 header,text\n said [mahfouz-cut] 9 text\n[mahfouz-cut] 3 nose\n[mahfouz-cut] 2 footer\n");
+  assert.deepEqual(r.pages(), [{ page: 2, what: ["header", "text", "footer"] }, { page: 5, what: ["text"] }]);
 });
 
 test("safeInlineHtml passes inline Markdown markup through", () => {

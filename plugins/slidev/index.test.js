@@ -115,6 +115,16 @@ test("exportPdf checks Node, renders the note's own file, and adds the log to fa
   });
 });
 
+test("exportPdfWithReport asks for the cut pages; a template that fails stops a PDF whose page the app picked", async () => {
+  const seen = [];
+  const { engine } = fakeEngine({ exportDeck: async (_v, _r, opts) => (seen.push(opts), { path: "/tmp/out.pdf", cut: [{ page: 2, what: ["text"] }] }) });
+  const { host, reg } = fakeHost(false, { resolveTemplate: async () => { throw new Error("no theme"); } });
+  activate(host, engine);
+  assert.deepEqual(await reg.provided.exportPdfWithReport(note, { orientation: "landscape" }, () => {}), { path: "/tmp/out.pdf", cut: [{ page: 2, what: ["text"] }] });
+  assert.equal(seen[0].report, true);
+  await assert.rejects(reg.provided.exportPdfWithReport({ ...note, export: {} }, { orientation: "landscape" }, () => {}), /no theme/);
+});
+
 test("enabled: adds a PowerPoint export format that renders the dialog's content", async () => {
   const { engine, calls } = fakeEngine();
   const { host, reg } = fakeHost(true);
