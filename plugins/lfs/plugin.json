@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "lfs",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "label": "Git LFS",
   "description": "Store dropped media as Git LFS pointers instead of full binaries",
   "mahfouz": ">=0.21.0",
@@ -12,20 +12,20 @@
       "type": "download",
       "extract": "zip",
       "to": "bin",
-      "include": ["git-lfs-3.8.0/git-lfs"],
+      "include": ["git-lfs-3.8.1/git-lfs"],
       "artifacts": {
         "darwin-arm64": {
-          "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.0/git-lfs-darwin-arm64-v3.8.0.zip",
-          "sha256": "caff76a7d070d8160c89bc39b6e85d98f24135b6fed038a3b4de2590d25102d8"
+          "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip",
+          "sha256": "0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c"
         },
         "darwin-x64": {
-          "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.0/git-lfs-darwin-amd64-v3.8.0.zip",
-          "sha256": "f1c17aeca0b4eaab9ea606226477dbed3b84b56fe0811a9f967d2ea2b2393c53"
+          "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-amd64-v3.8.1.zip",
+          "sha256": "4292b3518e717e53c20a6c2c0696e2069a21e97500ad14b80b06bd52de8f3b72"
         }
       }
     }
   ],
-  "gitPath": ["bin/git-lfs-3.8.0"],
+  "gitPath": ["bin/git-lfs-3.8.1"],
   "contributes": {
     "detect": {
       "attachments": {
