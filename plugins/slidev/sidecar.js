@@ -230,6 +230,7 @@ export function templateHeadmatter(t, renderInline = escapeHtml) {
       footerBlocks: t.footerBlocks && blocks(t.footerBlocks),
       titleSlide: t.titleSlide,
       margins: paperOf(t)?.margins,
+      flow: t.flow === true && paperOf(t) !== null,
     }).filter(([, v]) => v)
   );
   let out = `mahfouz: ${yamlJson(data)}\n`;
@@ -956,7 +957,8 @@ async function runExport(id, relPath, orientation, content, template, format, sl
     fs.writeFileSync(
       entry,
       // A report needs the layer components, which draw nothing without a template.
-      exportEntryContent(src, orientation === "portrait", template ?? (report ? { stylesheet: "" } : null), template ? await markdownInline() : undefined, id)
+      // On paper, a PDF's text goes on over the next page (flow.js).
+      exportEntryContent(src, orientation === "portrait", template ? { ...template, flow: format === "pdf" } : report ? { stylesheet: "" } : null, template ? await markdownInline() : undefined, id)
     );
     const output = path.join(os.tmpdir(), `mahfouz-export-${run}.${format}`);
     const log = tail();

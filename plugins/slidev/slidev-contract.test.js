@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { DECK_LINKS_FILE, writeDeckLinks } from "./deck-links.js";
-import { cliEntry, slidevExportFormat, stubContent } from "./sidecar.js";
+import { cliEntry, methods, slidevExportFormat, stubContent } from "./sidecar.js";
 
 const require = createRequire(import.meta.url);
 let client = null;
@@ -291,6 +291,125 @@ test("a PNG export of a two-slide deck writes 1.png and 2.png", withChromium, as
     fs.rmSync(entry, { force: true });
     fs.rmSync(output, { recursive: true, force: true });
   }
+});
+
+// ---- paper: a part goes on over several pages (flow.js) ----------------------------
+
+test("a PDF takes its page's size from the stylesheet, and a part is one container", withSlidev, () => {
+  const onePiece = dist("export").split("async function genPagePdfOnePiece()")[1];
+  assert.match(onePiece, /preferCSSPageSize: true/);
+  assert.match(read(client, "internals", "PrintSlideClick.vue"), /class="print-slide-container"/);
+  assert.match(read(client, "builtin", "Mermaid.vue"), /<ShadowRoot [^>]*class="mermaid"/);
+});
+
+test("on paper a long part goes on over pages of the exact size, and nothing is cut", withChromium, async () => {
+  const { PDFDocument } = require("pdf-lib");
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), "mahfouz-slidev-contract-flow-"));
+  const text = (n) => "One line of a note that is as long as it needs to be.\n\n".repeat(n);
+  // Two parts that go on, one that fits, a tall diagram, a picture taller than a page, a form whose field
+  // is named like a method, and lines no list of elements names.
+  fs.writeFileSync(
+    path.join(vault, "long.md"),
+    `# Long\n\n<form><input name="matches"></form>\n\n${text(60)}\n<svg width="90" height="2600"><rect width="90" height="2600"/></svg>\n\n${text(5)}\n---\n\n# Short\n\n---\n\n<div>${"raw<br>".repeat(90)}</div>\n\n---\n\n\`\`\`mermaid\ngraph TD\n${Array.from({ length: 30 }, (_, i) => ` N${i} --> N${i + 1}`).join("\n")}\n\`\`\`\n`
+  );
+  const template = { stylesheet: "", footerBlocks: ["{page} of {total}"], paper: { width: 794, height: 1123, margins: { top: 94, right: 94, bottom: 94, left: 94 } } };
+  try {
+    const { path: file, cut } = await methods.export({ vaultPath: vault, relPath: "long.md", orientation: "portrait", template, format: "pdf", report: true });
+    const pdf = await PDFDocument.load(fs.readFileSync(file));
+    fs.rmSync(file, { force: true });
+    assert.deepEqual(cut, []);
+    const pages = pdf.getPages();
+    assert.ok(pages.length >= 9 && pages.length <= 11, `${pages.length} pages`);
+    for (const page of pages) assert.deepEqual([Math.round(page.getWidth()), Math.round(page.getHeight())], [596, 842]);
+    // The same note as slides keeps a slide to a part, and says what was cut.
+    const slides = await methods.export({ vaultPath: vault, relPath: "long.md", orientation: "landscape", template: { ...template, paper: undefined }, format: "pdf", report: true });
+    assert.equal((await PDFDocument.load(fs.readFileSync(slides.path))).getPageCount(), 4);
+    fs.rmSync(slides.path, { force: true });
+    assert.ok(slides.cut.some((c) => c.page === 1 && c.what.includes("text")));
+  } finally {
+    fs.rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+/** Lays parts of HTML out on paper in Chromium, as the print view does, and says where each `data-t` is. */
+async function layOut(parts, config = {}, breakPart = null) {
+  const workspace = path.dirname(fileURLToPath(import.meta.url));
+  const css = /<style>([\s\S]*)<\/style>/.exec(read(workspace, "slide-top.vue"))[1];
+  const browser = await require("playwright-chromium").chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.route("http://plugin.test/**", (route) => {
+      const name = new URL(route.request().url()).pathname.slice(1);
+      if (/^[\w-]+\.js$/.test(name)) return route.fulfill({ contentType: "text/javascript", body: read(workspace, name) });
+      const html = parts.map((p) => `<div class="print-slide-container"><div class="slidev-page"><div class="slidev-layout">${p}</div><div class="mahfouz-footer mahfouz-blocks">{page}</div></div></div>`).join("");
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html><style>*{box-sizing:border-box}body{margin:0;font:15px/20px sans-serif}p{margin:0 0 20px}.print-slide-container{position:relative;overflow:hidden;width:600px;height:800px}.slidev-page{position:absolute;inset:0}.slidev-layout{height:100%}${css}</style>${html}` });
+    });
+    await page.goto("http://plugin.test/");
+    return await page.evaluate(
+      async ([config, breakPart]) => {
+        const { flowPages } = await import("/flow.js");
+        if (breakPart !== null) document.querySelectorAll(".slidev-layout")[breakPart].querySelector("*").matches = () => { throw new Error("broken"); };
+        const cut = await flowPages(document, { margins: { top: 50, right: 50, bottom: 50, left: 50 }, footerBlocks: "{page} of {total}", ...config });
+        const boxes = [...document.querySelectorAll(".print-slide-container")];
+        const at = {};
+        for (const e of document.querySelectorAll("[data-t]")) {
+          const r = e.getBoundingClientRect();
+          const box = e.closest(".print-slide-container").getBoundingClientRect();
+          at[e.dataset.t] = { page: Math.floor((r.top - box.top + 10) / 800), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height), top: r.top, bottom: r.bottom, clip: getComputedStyle(e).clipPath };
+        }
+        return { cut, pages: boxes.map((b) => b.clientHeight / 800), at, numbers: [...document.querySelectorAll(".mahfouz-footer")].filter((e) => e.offsetHeight > 0).map((e) => e.textContent) };
+      },
+      [config, breakPart]
+    );
+  } finally {
+    await browser.close();
+  }
+}
+const lines = (n) => "<p>line</p>".repeat(n); // 17 a page
+
+test("in a long part, boxes keep what's in them and what can't split fits a page", withChromium, async () => {
+  const { at, cut, pages } = await layOut([
+    `${lines(10)}<div data-t="floats" style="overflow:hidden"><div style="float:left;width:45%">a<br>b<br>c</div></div>` +
+      `<div style="display:flex"><div style="flex:1;overflow:hidden;white-space:nowrap">${"a long name ".repeat(40)}</div><div data-t="side" style="flex:1">side</div></div>` +
+      `<div style="display:flex"><div data-t="card" style="min-width:200px;overflow:hidden">card</div><div>${"long text ".repeat(60)}</div></div>` +
+      `<div style="height:140px;display:flex;flex-direction:column"><div style="height:40px"></div><div data-t="crop" style="flex:1;overflow:hidden"><svg width="90" height="600"></svg></div></div>` +
+      `<div data-t="nested" style="height:120px;overflow:hidden;border-radius:9px"><div style="height:100%;overflow-y:auto">${lines(10)}</div></div><p data-t="after">after</p>` +
+      `<div data-t="bar" style="height:30px;overflow:hidden;background:red"></div><div data-t="scroller" style="height:60px;overflow:auto">${lines(6)}</div>` +
+      `<svg data-t="shape" viewBox="0 0 200 800"></svg><svg data-t="sized" width="100" height="2600"></svg>${lines(20)}`,
+  ]);
+  assert.deepEqual(cut, []);
+  assert.ok(pages[0] > 3);
+  assert.ok(at.floats.height >= 60, "floats are held in");
+  assert.ok(at.side.left >= 290 && at.side.left < 320, `the flex row keeps its halves: ${at.side.left}`);
+  assert.equal(at.bar.height, 30);
+  assert.ok(at.nested.height >= 400, "what's around a scroller opens with it");
+  assert.ok(at.after.top >= at.nested.bottom, "and what follows is under it");
+  assert.equal(at.card.width, 200, "a box keeps its own least width");
+  assert.equal(at.crop.height, 100, "a cropped picture stays in its card");
+  assert.ok(at.scroller.height >= 200, "what scrolled is all there");
+  assert.ok(at.shape.height <= 700 && at.sized.height <= 700);
+});
+
+test("a last page goes only when there's nothing on it", withChromium, async () => {
+  // The space runs onto page 2, and what follows it is on page 3.
+  const fill = `${lines(17)}<div style="height:30px"></div><div style="break-before:column"></div>`;
+  const count = async (html) => (await layOut([fill + html])).pages[0];
+  assert.equal(await count("<div style='height:200px'></div><br>"), 1);
+  assert.equal(await count("<style>.c::after{content:'';display:table}</style><div class='c'><br></div><ul style='list-style:none'><li></li></ul>"), 1);
+  for (const html of ["<p>x</p>", "<div style='border-top:2px solid;width:90px'></div>", "<style>.s::after{content:'x'}</style><div class='s'></div>", "<progress></progress>", "<div style='height:90px;box-shadow:0 0 0 2px red'></div>"]) assert.equal(await count(html), 3, html);
+});
+
+test("text raised at a page's top isn't clipped, and a bare first page's later pages have the header", withChromium, async () => {
+  const raised = await layOut([`${lines(17)}<div style="break-before:column"></div><div data-t="up" style="position:relative;top:-6px">up</div>`]);
+  assert.deepEqual([raised.cut, raised.at.up.clip], [[], "none"]);
+  const bare = await layOut([lines(40), "<p>two</p>"], { titleSlide: true });
+  assert.deepEqual(bare.numbers.slice(-3), ["2 of 4", "3 of 4", "4 of 4"]);
+});
+
+test("a part that can't be laid out is cut and reported alone", withChromium, async () => {
+  const { pages, cut } = await layOut([lines(40), `<div>x</div>${lines(40)}`, lines(40)], {}, 1);
+  assert.deepEqual(pages, [3, 1, 3]);
+  assert.deepEqual(cut, [{ page: 4, what: ["text"] }]);
 });
 
 // ---- each run serves its own vault's /files/ (vault-files.js) ----------------

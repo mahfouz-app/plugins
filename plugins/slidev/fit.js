@@ -20,12 +20,27 @@ const TEXT = "p, li, h1, h2, h3, h4, h5, h6, table, pre, blockquote, details, sv
 export const printing = () => typeof location !== "undefined" && /[?&]print=/.test(location.href);
 
 const READY_CAP_MS = 15000;
-/** Resolves once every slide in the print view has rendered, or at the cap. */
-export async function slidesReady(doc, capMs = READY_CAP_MS) {
+/** Resolves once every slide in the print view has rendered, or at the cap; with `diagrams`, its diagrams too. */
+export async function slidesReady(doc, capMs = READY_CAP_MS, diagrams = false) {
   const waiting = () =>
     doc.querySelector(".slidev-slide-loading:not(.mahfouz-assets-pending)") !== null ||
-    [...doc.querySelectorAll(".slidev-page")].some((p) => !p.querySelector(".slidev-layout"));
+    [...doc.querySelectorAll(".slidev-page:not([data-mf-sheet])")].some((p) => !p.querySelector(".slidev-layout")) ||
+    (diagrams && [...doc.querySelectorAll(".slidev-page .mermaid")].some((e) => e.shadowRoot && !e.shadowRoot.querySelector("svg")));
   for (const until = Date.now() + capMs; Date.now() < until && waiting(); ) await new Promise((r) => setTimeout(r, 30));
+}
+
+/** Waits until the document's styles have stopped coming in for `quietMs`, or after a while: UnoCSS sends the classes a slide uses (`grid-cols-2`) a moment after the slide, and text measured before that is in other places. */
+export async function stylesSettled(doc, quietMs = 500, capMs = 5000) {
+  const size = () => [...doc.querySelectorAll("style")].reduce((n, s) => n + s.textContent.length, doc.styleSheets.length);
+  let was = size();
+  let since = Date.now();
+  for (const until = since + capMs; Date.now() < until && Date.now() - since < quietMs; ) {
+    await new Promise((r) => setTimeout(r, 50));
+    const now = size();
+    if (now === was) continue;
+    was = now;
+    since = Date.now();
+  }
 }
 
 /** The two bands' heights on a page `page` tall, given what each needs. */

@@ -419,6 +419,15 @@ test("a page's size is the canvas, with numbers alone in the headmatter", () => 
   assert.deepEqual(paperOf({ paper: { width: 200, height: 200, margins: { top: -5, left: 9999, right: "1" } } }).margins, { top: 0, right: 0, bottom: 0, left: 90 });
 });
 
+test("text goes on over pages only when it's asked to, on paper", () => {
+  const flow = (t) => JSON.parse(/^mahfouz: (.*)$/m.exec(exportEntryContent("./a.md", true, { stylesheet: "", ...t }))[1]).flow;
+  const paper = { width: 794, height: 1123 };
+  assert.equal(flow({ paper, flow: true }), true);
+  assert.equal(flow({ paper }), undefined);
+  assert.equal(flow({ paper, flow: "yes" }), undefined);
+  assert.equal(flow({ flow: true }), undefined);
+});
+
 test("cut pages are read from the output however it's split, past what the log keeps", () => {
   const r = cutReader();
   r.add("x".repeat(100_000) + "\n[mahfouz-cut] 5 te");
