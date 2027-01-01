@@ -390,6 +390,24 @@ test("in a long part, boxes keep what's in them and what can't split fits a page
   assert.ok(at.shape.height <= 700 && at.sized.height <= 700);
 });
 
+test("two columns have space between them, unless a theme or a slide sets its own", withChromium, async () => {
+  const gap = async (html, sel) => {
+    const workspace = path.dirname(fileURLToPath(import.meta.url));
+    const css = /<style>([\s\S]*)<\/style>/.exec(read(workspace, "slide-top.vue"))[1];
+    const browser = await require("playwright-chromium").chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<style>.wide{column-gap:90px}</style><style>${css}</style>${html}`);
+      return await page.evaluate((s) => getComputedStyle(document.querySelector(s)).columnGap, sel);
+    } finally {
+      await browser.close();
+    }
+  };
+  assert.equal(await gap('<div class="slidev-layout two-columns" style="display:grid"></div>', ".two-columns"), "24px");
+  assert.equal(await gap('<div class="slidev-layout two-cols-header" style="display:grid"></div>', ".two-cols-header"), "24px");
+  assert.equal(await gap('<div class="slidev-layout two-columns wide" style="display:grid"></div>', ".wide"), "90px");
+});
+
 test("a last page goes only when there's nothing on it", withChromium, async () => {
   // The space runs onto page 2, and what follows it is on page 3.
   const fill = `${lines(17)}<div style="height:30px"></div><div style="break-before:column"></div>`;
