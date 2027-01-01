@@ -122,6 +122,29 @@ const footerBlocks = layer('footerBlocks')
 .mf-band ol { list-style: decimal; }
 .mf-band :is(th, td) { padding: 0 0.6em 0 0; }
 .mf-band pre { white-space: pre-wrap; }
+/* A part that goes on over several pages of paper (flow.js). */
+.mf-flow { position: absolute; column-count: 1; column-fill: auto; column-wrap: wrap; column-gap: 0; }
+.mf-flow > *, .mf-flow .slidev-layout { height: auto !important; min-height: 0 !important; overflow: visible !important; background: none !important; border: 0 !important; box-shadow: none !important; outline: 0 !important; }
+/* Placed or turned by a theme, it would leave its column. */
+.mf-flow .slidev-layout { position: static !important; transform: none !important; translate: none !important; rotate: none !important; scale: none !important; }
+/* A table or formula that's too wide doesn't stretch the text around it. */
+.mf-flow .slidev-layout > * { min-width: 0; }
+/* No layer of its own: printing would draw all of it again for every page. So
+   what a theme puts behind the text stays over the sheets, which are further back. */
+.slidev-page[data-mf-flow] { isolation: auto !important; background: none !important; }
+.slidev-page[data-mf-sheet="under"] { z-index: -9999; }
+.slidev-page[data-mf-flow]::before, .slidev-page[data-mf-flow]::after, .mf-flow > ::before, .mf-flow > ::after, .mf-flow .slidev-layout::before, .mf-flow .slidev-layout::after { content: none !important; }
+.slidev-page[data-mf-sheet] { overflow: hidden; }
+.slidev-page[data-mf-sheet="over"] { background: none !important; }
+.slidev-page[data-mf-sheet="over"]::before, .slidev-page[data-mf-sheet="under"][data-mf-front]::after, .slidev-page[data-mf-sheet="over"]:not([data-mf-front])::after { content: none !important; }
+.mf-flow :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; break-inside: avoid; }
+.mf-flow :is(p, li, blockquote, pre) { orphans: 2; widows: 2; }
+.mf-flow :is(blockquote > p, .markdown-alert-title, summary):first-child:not(:last-child) { break-after: avoid; }
+.mf-flow :is(img, video, tr, .mermaid, .katex-display) { break-inside: avoid; }
+.mf-flow thead { display: table-header-group; break-inside: avoid; }
+.mf-flow :is(pre, pre code) { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+.slidev-page .mf-flow :is(img, video) { max-height: var(--mf-room) !important; object-fit: contain; }
+.slidev-page .mf-flow :is(h1, h2, h3, h4, h5, h6) + :is(p, figure, div) > img:first-child { max-height: calc(var(--mf-room) - 120px) !important; }
 /* On paper the margins are the page's, so a layout keeps none of its own. */
 .slidev-page[data-paper] .slidev-layout { padding: 0; }
 .slidev-page[data-paper] .mf-image .mf-image-text { width: calc(50% - 12px); }

@@ -20,7 +20,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { configs } from '@slidev/client'
 import { waitForAssets } from './asset-wait.js'
-import { fitPage, printing, slidesReady } from './fit.js'
+import { fitPage, printing, slidesReady, stylesSettled } from './fit.js'
+import { flowPages } from './flow.js'
 
 const css = computed(() => configs.mahfouz?.css ?? '')
 const families = Array.isArray(configs.mahfouz?.fontFamilies) ? configs.mahfouz.fontFamilies : []
@@ -30,12 +31,19 @@ const pending = ref(Boolean(configs.mahfouz))
 // didn't fit is told to the server (harden.js), which prints it for the
 // sidecar. One GET a page, since the server refuses writes. This runs once
 // for every printed slide, so a page already done is passed over.
+const report = ({ page, what }) => fetch(`/__mahfouz/cut?page=${page}&what=${what.join(',')}`)
 async function fitPages() {
+  // On paper a part goes on over the pages it needs, so all of them are done
+  // together, by the first of these components that gets here.
+  if (configs.mahfouz?.flow) {
+    window.__mahfouzFlow ??= flowPages(document, configs.mahfouz).then((cut) => Promise.all(cut.map(report)))
+    return window.__mahfouzFlow
+  }
   for (const page of document.querySelectorAll('.slidev-page')) {
     if (page.dataset.mfFit !== undefined) continue
     page.dataset.mfFit = ''
     const cut = fitPage(page, configs.mahfouz?.margins)
-    if (cut.length) await fetch(`/__mahfouz/cut?page=${page.dataset.slidevNo}&what=${cut.join(',')}`)
+    if (cut.length) await report({ page: page.dataset.slidevNo, what: cut })
   }
 }
 
@@ -43,8 +51,11 @@ onMounted(async () => {
   if (!pending.value) return
   try {
     // Slides load one by one: measured too early, a page is empty.
-    if (printing()) await slidesReady(document)
-    await waitForAssets({ fonts: document.fonts, families, images: document.images, text: document.body?.innerText || ' ' })
+    if (printing()) await slidesReady(document, undefined, !!configs.mahfouz.flow)
+    await Promise.all([
+      waitForAssets({ fonts: document.fonts, families, images: document.images, text: document.body?.innerText || ' ' }),
+      printing() && configs.mahfouz.flow ? (window.__mahfouzStyles ??= stylesSettled(document)) : null,
+    ])
   } finally {
     try {
       if (printing()) await fitPages()
