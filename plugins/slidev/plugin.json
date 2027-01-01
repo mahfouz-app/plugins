@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "slidev",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "label": "Slidev presentations",
   "description": "Present notes as slides",
   "mahfouz": ">=0.21.0",

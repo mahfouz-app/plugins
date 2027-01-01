@@ -98,6 +98,9 @@ const footerBlocks = layer('footerBlocks')
   font-size: 12px;
   pointer-events: none;
 }
+/* Slidev leaves no space between two columns, so their text can touch. This is
+   the space our own layouts have; any a theme or a slide sets wins over it. */
+:where(.slidev-layout.two-columns, .slidev-layout.two-cols-header) { column-gap: 1.5rem; }
 /* Blocks: up to three columns, the first on the left, the last on the right.
    Nothing in one reaches past it, whatever its Markdown. */
 .mahfouz-blocks {
